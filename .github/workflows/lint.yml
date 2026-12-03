@@ -32,8 +32,49 @@ permissions:
   contents: read
 
 jobs:
+  # Picks the lints a change needs. Each lint below runs only when a changed
+  # path can be one of its inputs; tools/select-lints.sh holds the rules and
+  # tools/test-select-lints.sh pins them. A push to main, an empty diff or a
+  # diff that cannot be read runs every lint.
+  changes:
+    name: Select lints
+    runs-on: ubuntu-latest
+    outputs:
+      shellcheck: ${{ steps.select.outputs.shellcheck }}
+      zsh: ${{ steps.select.outputs.zsh }}
+      markdown: ${{ steps.select.outputs.markdown }}
+      license: ${{ steps.select.outputs.license }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test the selector
+        run: bash tools/test-select-lints.sh
+
+      - name: Select
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          # Both sides of a rename, so moving a script out of a glob still
+          # lints it. The diff goes to a file first: a failed git diff must
+          # select everything, not whatever it printed before failing.
+          if [ "$EVENT" = pull_request ] \
+            && git diff -z --name-only --no-renames "$BASE...$HEAD" > /tmp/changed; then
+            bash tools/select-lints.sh < /tmp/changed | tee -a "$GITHUB_OUTPUT"
+          else
+            bash tools/select-lints.sh < /dev/null | tee -a "$GITHUB_OUTPUT"
+          fi
+
   license-headers:
     name: License headers
+    needs: changes
+    if: needs.changes.outputs.license == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -110,6 +151,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: needs.changes.outputs.shellcheck == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -261,6 +304,8 @@ jobs:
 
   zsh-syntax:
     name: zsh syntax
+    needs: changes
+    if: needs.changes.outputs.zsh == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -339,6 +384,8 @@ jobs:
 
   markdownlint:
     name: Markdown
+    needs: changes
+    if: needs.changes.outputs.markdown == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
