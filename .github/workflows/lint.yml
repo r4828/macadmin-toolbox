@@ -71,13 +71,19 @@ jobs:
           # rename on main. Both sides of a rename are listed. The diff goes to
           # a file first: a failed git diff must select everything, not
           # whatever it printed before failing.
+          # The fallback is literal, not the selector: after a failed test or
+          # a failed selector run, its output cannot be trusted at all.
+          selection='shellcheck=true
+          zsh=true
+          markdown=true
+          license=true'
           if [ "$TESTED" = success ] && [ "$EVENT" = pull_request ] \
             && git rev-parse -q --verify HEAD^2 > /dev/null \
-            && git diff -z --name-only --no-renames HEAD^1 HEAD > /tmp/changed; then
-            bash tools/select-lints.sh < /tmp/changed | tee -a "$GITHUB_OUTPUT"
-          else
-            bash tools/select-lints.sh < /dev/null | tee -a "$GITHUB_OUTPUT"
+            && git diff -z --name-only --no-renames HEAD^1 HEAD > /tmp/changed \
+            && picked=$(bash tools/select-lints.sh < /tmp/changed); then
+            selection="$picked"
           fi
+          printf '%s\n' "$selection" | sed 's/^ *//' | tee -a "$GITHUB_OUTPUT"
 
       - name: Fail on a selector test failure
         if: steps.test.outcome != 'success'
