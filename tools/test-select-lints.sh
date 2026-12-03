@@ -20,18 +20,21 @@ fail=0
 expect() {
   local label="$1" want="$2"
   shift 2
-  local got
+  local got rc=0 want_out
   if [ "$#" -eq 0 ]; then
-    got=$(bash "$selector" < /dev/null)
+    got=$(bash "$selector" < /dev/null) || rc=$?
   else
-    got=$(printf '%s\0' "$@" | bash "$selector")
+    got=$(printf '%s\0' "$@" | bash "$selector") || rc=$?
   fi
-  got=$(printf '%s\n' "$got" | sed 's/^[a-z]*=//' | tr '\n' ' ' | sed 's/ $//')
-  if [ "$got" = "$want" ]; then
+  # The whole output, keys included: the workflow reads each key by name, so a
+  # renamed key would skip its lint while the values still matched.
+  set -- $want
+  want_out=$(printf 'shellcheck=%s\nzsh=%s\nmarkdown=%s\nlicense=%s' "$1" "$2" "$3" "$4")
+  if [ "$rc" -eq 0 ] && [ "$got" = "$want_out" ]; then
     pass=$((pass + 1))
   else
     fail=$((fail + 1))
-    printf 'FAIL %s: want [%s] got [%s]\n' "$label" "$want" "$got" >&2
+    printf 'FAIL %s: rc=%s want [%s] got [%s]\n' "$label" "$rc" "$want_out" "$got" >&2
   fi
 }
 
@@ -60,6 +63,11 @@ expect "extensionless" "false false false true" "jamf/Extension Attributes/x/LIC
 expect "license checker" "true false false true" tools/check-license-headers.sh
 expect "shellcheck config" "true false false false" .shellcheckrc
 expect "markdownlint config" "false false true false" .markdownlint-cli2.jsonc
+expect "dotless shellcheckrc" "true false false true" tools/shellcheckrc
+expect "package.json" "false false true false" package.json
+expect "npmrc" "false false true false" .npmrc
+expect "gitattributes" "$A" .gitattributes
+expect "nested gitattributes" "$A" jamf/.gitattributes
 
 # A mixed change is the union, and a path outside lint.yml with a similar name
 # does not select everything.

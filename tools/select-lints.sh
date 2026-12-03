@@ -39,13 +39,23 @@ while IFS= read -r -d '' path; do
       continue ;;
   esac
 
+  # .gitattributes can rewrite any file on checkout (eol, encoding), so a
+  # change to it may break a checker or a checked file.
+  case "$base" in
+    .gitattributes)
+      shellcheck=true; zsh=true; markdown=true; license=true
+      continue ;;
+  esac
+
   case "$base" in
     *.sh|*.bash) shellcheck=true; license=true ;;
     *.zsh) zsh=true; license=true ;;
     *.md) markdown=true; license=true ;;
     *.py|*.rb|*.pl) license=true ;;
-    .shellcheckrc) shellcheck=true ;;
-    .markdownlint*) markdown=true ;;
+    .shellcheckrc|shellcheckrc) shellcheck=true ;;
+    # markdownlint-cli2 reads its config from these, and npx reads .npmrc
+    # when it installs the pinned CLI.
+    .markdownlint*|package.json|.npmrc) markdown=true ;;
   esac
 
   # The license check also reads extensionless files that open with a shebang.

@@ -34,8 +34,9 @@ permissions:
 jobs:
   # Picks the lints a change needs. Each lint below runs only when a changed
   # path can be one of its inputs; tools/select-lints.sh holds the rules and
-  # tools/test-select-lints.sh pins them. A push to main, an empty diff or a
-  # diff that cannot be read runs every lint.
+  # tools/test-select-lints.sh pins them. A push to main, an empty diff, a
+  # diff that cannot be read or a failed selector test runs every lint, and a
+  # lint is skipped only on an explicit `false`, never on a missing output.
   changes:
     name: Select lints
     runs-on: ubuntu-latest
@@ -50,31 +51,44 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # The selector is tested before it is trusted. A failing test selects
+      # every lint and fails this job, so a broken selector can never skip one.
       - name: Test the selector
+        id: test
+        continue-on-error: true
         run: bash tools/test-select-lints.sh
 
       - name: Select
         id: select
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          TESTED: ${{ steps.test.outcome }}
         run: |
           set -uo pipefail
-          # Both sides of a rename, so moving a script out of a glob still
-          # lints it. The diff goes to a file first: a failed git diff must
-          # select everything, not whatever it printed before failing.
-          if [ "$EVENT" = pull_request ] \
-            && git diff -z --name-only --no-renames "$BASE...$HEAD" > /tmp/changed; then
+          # On a pull request the checkout is the merge commit, which is what
+          # the lints check, so diff it against its first parent: that is the
+          # change relative to main, including how git applied it over any
+          # rename on main. Both sides of a rename are listed. The diff goes to
+          # a file first: a failed git diff must select everything, not
+          # whatever it printed before failing.
+          if [ "$TESTED" = success ] && [ "$EVENT" = pull_request ] \
+            && git rev-parse -q --verify HEAD^2 > /dev/null \
+            && git diff -z --name-only --no-renames HEAD^1 HEAD > /tmp/changed; then
             bash tools/select-lints.sh < /tmp/changed | tee -a "$GITHUB_OUTPUT"
           else
             bash tools/select-lints.sh < /dev/null | tee -a "$GITHUB_OUTPUT"
           fi
 
+      - name: Fail on a selector test failure
+        if: steps.test.outcome != 'success'
+        run: |
+          echo "tools/test-select-lints.sh failed; every lint was selected." >&2
+          exit 1
+
   license-headers:
     name: License headers
     needs: changes
-    if: needs.changes.outputs.license == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.license != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -152,7 +166,7 @@ jobs:
   shellcheck:
     name: ShellCheck
     needs: changes
-    if: needs.changes.outputs.shellcheck == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.shellcheck != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -305,7 +319,7 @@ jobs:
   zsh-syntax:
     name: zsh syntax
     needs: changes
-    if: needs.changes.outputs.zsh == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.zsh != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -385,7 +399,7 @@ jobs:
   markdownlint:
     name: Markdown
     needs: changes
-    if: needs.changes.outputs.markdown == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.markdown != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
