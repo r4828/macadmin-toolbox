@@ -1,3 +1,4 @@
+# LAB-940 probe: comment-only change, closed unmerged.
 name: CodeQL
 
 # `languages: actions` only, and that is the whole story rather than an
