@@ -32,8 +32,69 @@ permissions:
   contents: read
 
 jobs:
+  # Picks the lints a change needs. Each lint below runs only when a changed
+  # path can be one of its inputs; tools/select-lints.sh holds the rules and
+  # tools/test-select-lints.sh pins them. A push to main, an empty diff, a
+  # diff that cannot be read or a failed selector test runs every lint, and a
+  # lint is skipped only on an explicit `false`, never on a missing output.
+  changes:
+    name: Select lints
+    runs-on: ubuntu-latest
+    outputs:
+      shellcheck: ${{ steps.select.outputs.shellcheck }}
+      zsh: ${{ steps.select.outputs.zsh }}
+      markdown: ${{ steps.select.outputs.markdown }}
+      license: ${{ steps.select.outputs.license }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The selector is tested before it is trusted. A failing test selects
+      # every lint and fails this job, so a broken selector can never skip one.
+      - name: Test the selector
+        id: test
+        continue-on-error: true
+        run: bash tools/test-select-lints.sh
+
+      - name: Select
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          TESTED: ${{ steps.test.outcome }}
+        run: |
+          set -uo pipefail
+          # On a pull request the checkout is the merge commit, which is what
+          # the lints check, so diff it against its first parent: that is the
+          # change relative to main, including how git applied it over any
+          # rename on main. Both sides of a rename are listed. The diff goes to
+          # a file first: a failed git diff must select everything, not
+          # whatever it printed before failing.
+          # The fallback is literal, not the selector: after a failed test or
+          # a failed selector run, its output cannot be trusted at all.
+          selection='shellcheck=true
+          zsh=true
+          markdown=true
+          license=true'
+          if [ "$TESTED" = success ] && [ "$EVENT" = pull_request ] \
+            && git rev-parse -q --verify HEAD^2 > /dev/null \
+            && git diff -z --name-only --no-renames HEAD^1 HEAD > /tmp/changed \
+            && picked=$(bash tools/select-lints.sh < /tmp/changed); then
+            selection="$picked"
+          fi
+          printf '%s\n' "$selection" | sed 's/^ *//' | tee -a "$GITHUB_OUTPUT"
+
+      - name: Fail on a selector test failure
+        if: steps.test.outcome != 'success'
+        run: |
+          echo "tools/test-select-lints.sh failed; every lint was selected." >&2
+          exit 1
+
   license-headers:
     name: License headers
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.license != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -110,6 +171,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.shellcheck != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -261,6 +324,8 @@ jobs:
 
   zsh-syntax:
     name: zsh syntax
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.zsh != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -339,6 +404,8 @@ jobs:
 
   markdownlint:
     name: Markdown
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.markdown != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
