@@ -33,3 +33,6 @@ tmp/
 temp/
 build/
 dist/
+
+# Local traffic reports for this repository; not part of the toolbox.
+/traffic-analytics/
